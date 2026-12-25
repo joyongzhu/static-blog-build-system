@@ -13,8 +13,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "artifacts"
 VERSION = json.loads((ROOT / "frontend/package.json").read_text())["version"]
-HUGO = "hugo_extended_0.147.9_windows-amd64.zip"
-DIGEST = "48021619f3e857bdee30fdc5ea3ce139fd6da1ddb0c70e5efb371a556b171f2a"
+HUGO = "hugo_extended_0.173.1_windows-amd64.zip"
+DIGEST = "27186436f9db67605bb156ff4de040152adc33baf2e524ba444e3f2933019121"
 
 
 def package():
@@ -31,7 +31,7 @@ def package():
                 src = Path(sys.argv[1])
             else:
                 src = Path(temp) / HUGO
-                with urlopen("https://github.com/gohugoio/hugo/releases/download/v0.147.9/" + HUGO,
+                with urlopen("https://github.com/gohugoio/hugo/releases/download/v0.173.1/" + HUGO,
                              timeout=120) as response, src.open("wb") as dest:
                     shutil.copyfileobj(response, dest)
         else:

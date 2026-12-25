@@ -70,7 +70,7 @@ func (h Hugo) Build(ctx context.Context, p Project, draft *Draft) (Site, error) 
 	for _, name := range p.Selected {
 		pages[name] = true
 	}
-	if draft != nil {
+	if draft != nil && draft.Name != "" {
 		pages[draft.Name] = true
 	}
 	if len(pages) == 0 {
@@ -94,7 +94,7 @@ func (h Hugo) Build(ctx context.Context, p Project, draft *Draft) (Site, error) 
 		}
 	}()
 	site.Dir = filepath.Join(root, "public")
-	r := renderer{p, site.Prefix, filepath.Join(root, "static", "media"), pages}
+	r := renderer{p, site.Prefix, filepath.Join(root, "static", "media"), "", pages}
 	layouts := filepath.Join(root, "layouts")
 	posts := filepath.Join(root, "content", "posts")
 	for _, dir := range []string{r.media, layouts, posts} {
@@ -102,17 +102,7 @@ func (h Hugo) Build(ctx context.Context, p Project, draft *Draft) (Site, error) 
 			return site, e
 		}
 	}
-	for _, name := range []string{"baseof.html", "home.html", "page.html"} {
-		b, err := templates.ReadFile("templates/" + name)
-		if err != nil {
-			return site, err
-		}
-		if e = os.WriteFile(filepath.Join(layouts, name), b, 0600); e != nil {
-			return site, e
-		}
-	}
-	conf, _ := json.Marshal(map[string]any{"title": p.Title, "baseURL": base, "languageCode": "zh-CN", "disableKinds": []string{"taxonomy", "term", "section", "RSS", "sitemap"}, "params": map[string]bool{"night": p.Theme == "夜航"}})
-	if e = os.WriteFile(filepath.Join(root, "hugo.json"), conf, 0600); e != nil {
+	if e = h.configure(root, p, base); e != nil {
 		return site, e
 	}
 	for name := range pages {
@@ -161,8 +151,19 @@ func (h Hugo) Build(ctx context.Context, p Project, draft *Draft) (Site, error) 
 	site.Files = len(files)
 	site.manifest = files
 	if draft == nil {
+		old, _ := Output(h.Data)
+		if e = os.WriteFile(filepath.Join(root, ".sbbs-managed"), []byte(filepath.Base(root)), 0600); e != nil {
+			return site, e
+		}
 		if e = Atomic(filepath.Join(h.Data, "last.txt"), []byte(site.Dir)); e != nil {
 			return site, e
+		}
+		if old != "" && old != site.Dir {
+			parent := filepath.Dir(old)
+			marker, err := os.ReadFile(filepath.Join(parent, ".sbbs-managed"))
+			if err == nil && string(marker) == filepath.Base(parent) && strings.HasPrefix(filepath.Base(parent), "site-") {
+				os.RemoveAll(parent)
+			}
 		}
 	}
 	success = true

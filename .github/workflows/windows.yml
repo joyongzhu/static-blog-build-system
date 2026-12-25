@@ -69,8 +69,9 @@ jobs:
       - name: Test extracted Hugo, local preview and Git
         shell: pwsh
         run: |
-          $env:Path = "$env:LOCALAPPDATA\SBBS\tools\0.147.9;$env:Path"
+          $env:Path = "$env:LOCALAPPDATA\SBBS\tools\0.173.1;$env:Path"
           hugo version
+          $env:SBBS_THEME_TEST = "https://github.com/adityatelange/hugo-PaperMod/tree/2ede2cdb9cdbfffdf2419a40d238bc80dd87c227"
           go test -v ./...
       - uses: actions/upload-artifact@v4
         with:
@@ -98,5 +99,5 @@ jobs:
           sha256sum --check SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "SBBS $GITHUB_REF_NAME · Windows x64" \
-            --notes "推荐下载 ZIP，完整解压后运行 SBBS.exe。单文件 EXE 内置 Hugo，使用系统 WebView2 运行时。试用版未签名。发布博客另需 Git for Windows。" \
+            --notes "新增单版本发布、资源管理及 GitHub 主题试用。旧项目保留完整历史，切换为单版本会重写 gh-pages 分支历史。推荐下载 ZIP，完整解压后运行 SBBS.exe。单文件 EXE 内置 Hugo，使用系统 WebView2 运行时。试用版未签名。发布博客另需 Git for Windows。" \
             ./*.zip ./*.exe SHA256SUMS.txt

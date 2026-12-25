@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   Files,
+  Images,
+  Download,
+  Plus,
+  Trash2,
   Palette,
   CloudUpload,
   FolderOpen,
@@ -33,11 +37,21 @@ import {
 } from '@lucide/vue'
 import Landscape from './Landscape.vue'
 import Editor from './Editor.vue'
-import { api, type Project, type Workspace, type Note, type Document } from './api'
+import {
+  api,
+  type Theme,
+  type Record,
+  type Report,
+  type Project,
+  type Workspace,
+  type Note,
+  type Document,
+} from './api'
 const nav = [
   { name: '文章管理', icon: Files },
   { name: '网站外观', icon: Palette },
   { name: '发布设置', icon: CloudUpload },
+  { name: '资源管理', icon: Images },
 ]
 const page = ref(0)
 const p = ref<Project>({ Source: '', Selected: [], Theme: '松间', Title: '我的博客', Repository: '' })
@@ -106,7 +120,12 @@ function refresh() {
     if (p.value.Source) notify('已同步目录，共 ' + notes.value.length + ' 篇文章')
   })
 }
-onMounted(() => task('读取项目', async () => adopt(await api().Load())))
+onMounted(() =>
+  task('读取项目', async () => {
+    adopt(await api().Load())
+    installed.value = (await api().Themes()) || []
+  }),
+)
 function choose() {
   if (p.value.Source && !confirm('选择其他目录将重置勾选和发布仓库，原文件不受影响。继续吗？')) return
   task('选择目录', async () => {
@@ -153,7 +172,8 @@ function run(action: string) {
   }
   task(action === 'publish' ? '准备发布' : 'Hugo 正在构建', async () => {
     const result = await api().Run(p.value, action, filename.value, content.value)
-    if (result.URL) preview.value = result.URL
+    preview.value = result.URL || ''
+    if (action === 'publish') history.value = (await api().History()) || []
     notify(result.Message)
   })
 }
@@ -203,6 +223,74 @@ async function leave(next: number) {
 function folder(path: string) {
   return path.split('/').slice(0, -1).join('/') || '根目录'
 }
+const installed = ref<Theme[]>([])
+const history = ref<Record[]>([])
+const themeLink = ref('')
+const report = ref<Report>()
+const assetQuery = ref('')
+const assetFilter = ref('全部')
+function install() {
+  if (!themeLink.value.trim()) return
+  if (!confirm('主题可能包含第三方脚本并影响网站内容。只安装可信仓库的主题。继续下载吗？')) return
+  task('下载并检查主题', async () => {
+    const item = await api().Install(themeLink.value.trim())
+    installed.value = await api().Themes()
+    themeLink.value = ''
+    notify(item.Name + ' 已安装，请先试用再应用')
+  })
+}
+function trial(theme: Theme) {
+  task('正在试构建主题', async () => {
+    preview.value = await api().Trial({ ...p.value, Theme: theme.ID })
+    notify('已在浏览器打开试用站点，当前主题未改变')
+  })
+}
+function applyTheme(theme: Theme) {
+  task('验证主题兼容性', async () => {
+    const next = { ...p.value, Theme: theme.ID }
+    await api().Save(next)
+    p.value = next
+    notify('已应用 ' + theme.Name)
+  })
+}
+function scanAssets() {
+  task('检查选中文章的资源', async () => {
+    report.value = undefined
+    report.value = await api().Resources(p.value)
+  })
+}
+watch(page, async (n) => {
+  if (n === 3) scanAssets()
+  if (n === 2) history.value = (await api().History()) || []
+})
+function authDir(remove = '') {
+  task('更新资源授权', async () => {
+    p.value.ResourceDirs = (await api().Directory(remove)) || []
+    report.value = await api().Resources(p.value)
+  })
+}
+function optimize() {
+  task('更新图片设置', async () => {
+    const next = { ...p.value, Optimize: !p.value.Optimize }
+    await api().Save(next)
+    p.value = next
+    report.value = undefined
+    report.value = await api().Resources(p.value)
+  })
+}
+const assets = computed(() =>
+  (report.value?.Items || []).filter(
+    (a) =>
+      (a.Article + a.Reference + a.File).toLowerCase().includes(assetQuery.value.toLowerCase()) &&
+      (assetFilter.value === '全部' ||
+        (assetFilter.value === '异常' && a.Issue) ||
+        (assetFilter.value === '重复' && a.Duplicate) ||
+        (assetFilter.value === '外链' && a.Remote)),
+  ),
+)
+function size(bytes: number) {
+  return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.ceil(bytes / 1024) + ' KB'
+}
 const themes = ['松间', '夜航'] as const
 </script>
 <template>
@@ -242,9 +330,9 @@ const themes = ['松间', '夜航'] as const
       </div>
       <div class="engine">
         <span class="hex">H</span>
-        <div>Hugo Extended<small>v0.147.9</small></div>
+        <div>Hugo Extended<small>v0.173.1</small></div>
       </div>
-      <div class="version"><span>SBBS</span> v0.2.0</div>
+      <div class="version"><span>SBBS</span> v0.3.0</div>
     </aside>
     <main :inert="!!busy">
       <Editor
@@ -306,7 +394,11 @@ const themes = ['松间', '夜航'] as const
                 <FolderOpen /><span class="ellipsis" :title="p.Source">{{ p.Source }}</span>
               </div>
               <div class="tags">
-                <button @click="page = 1"><Palette />{{ p.Theme }}主题<ChevronRight /></button>
+                <button @click="page = 1">
+                  <Palette />{{
+                    installed.find((t) => t.ID === p.Theme)?.Name || p.Theme
+                  }}主题<ChevronRight />
+                </button>
                 <button @click="page = 2">
                   <CloudUpload />{{ p.Repository || '设置发布仓库' }}<ChevronRight />
                 </button>
@@ -425,7 +517,70 @@ const themes = ['松间', '夜航'] as const
           </footer>
         </div>
         <div v-else class="settings">
-          <form v-if="page === 1" @submit.prevent="save">
+          <section v-if="page === 3" class="resources">
+            <div class="row">
+              <h2>引用检查</h2>
+              <span class="grow" /><button @click="scanAssets"><RefreshCw />重新检查</button>
+            </div>
+            <p>检查已选择的 {{ selected.size }} 篇文章。相同内容自动去重，外链保留原地址。</p>
+            <div class="metrics" v-if="report">
+              <div>
+                本地资源<b>{{ report.Unique }}</b>
+              </div>
+              <div>
+                去重后大小<b>{{ size(report.Bytes) }}</b>
+              </div>
+              <div>
+                重复引用<b>{{ report.Duplicates }}</b>
+              </div>
+              <div>
+                异常引用<b :class="{ warn: report.Problems }">{{ report.Problems }}</b>
+              </div>
+            </div>
+            <div class="row">
+              <strong>额外资源目录</strong><span class="grow" /><button @click="authDir()">
+                <Plus />授权文件夹
+              </button>
+            </div>
+            <p>默认仅允许笔记目录。授权后，选中文章引用的图片和 PDF 可随网站公开。</p>
+            <div class="row review" v-for="dir in p.ResourceDirs" :key="dir">
+              <Folder />{{ dir }}<span class="grow" /><button @click="authDir(dir)">
+                <Trash2 />移除
+              </button>
+            </div>
+            <div class="row optimize">
+              <input
+                aria-label="优化图片"
+                type="checkbox"
+                :checked="!!p.Optimize"
+                @change="optimize"
+              />优化 JPEG / PNG 并移除元数据 <small>只处理构建副本，可能影响方向、动图和画质</small>
+            </div>
+            <div class="row filters">
+              <button
+                v-for="f in ['全部', '异常', '重复', '外链']"
+                :key="f"
+                :class="{ active: f === assetFilter }"
+                @click="assetFilter = f"
+              >
+                {{ f }}</button
+              ><span class="grow" /><input v-model="assetQuery" placeholder="搜索资源或文章" />
+            </div>
+            <div class="review asset" v-for="(a, i) in assets" :key="i">
+              <Images />
+              <div class="grow">
+                <b>{{ a.Reference }}</b
+                ><small>{{ a.Article }} {{ a.File ? ' · ' + a.File : '' }}</small>
+                <p class="warn" v-if="a.Issue">{{ a.Issue }}</p>
+              </div>
+              <span :class="['pill', a.Issue ? 'bad' : a.Duplicate ? 'draft' : 'chosen']">{{
+                a.Issue ? '异常' : a.Remote ? '外链' : a.Duplicate ? '重复' : size(a.Bytes)
+              }}</span>
+              <button @click="open('locate', a.Article)">定位文章</button>
+            </div>
+            <p v-if="!assets.length">没有匹配的资源引用。</p>
+          </section>
+          <form v-else-if="page === 1" @submit.prevent="save">
             <h2>网站信息</h2>
             <label>网站标题<input v-model="p.Title" required maxlength="100" /></label>
             <h2>选择主题</h2>
@@ -454,6 +609,27 @@ const themes = ['松间', '夜航'] as const
               </button>
             </div>
             <button class="primary"><Check />保存设置</button>
+            <h2>添加 Hugo 主题</h2>
+            <p>粘贴公开 GitHub 仓库链接，支持 /tree/版本号。仅安装可信主题，需先勾选文章才能试用。</p>
+            <div class="row linkbar">
+              <input
+                class="grow"
+                aria-label="主题链接"
+                v-model="themeLink"
+                placeholder="https://github.com/adityatelange/hugo-PaperMod"
+                @keydown.enter.prevent="install"
+              /><button type="button" :disabled="!themeLink.trim()" @click="install">
+                <Download />下载主题
+              </button>
+            </div>
+            <div v-for="t in installed" :key="t.ID" class="review">
+              <Palette /><b>{{ t.Name }}</b
+              ><small>{{ t.Revision?.slice(0, 8) }}</small
+              ><span class="grow" /><button type="button" @click="trial(t)"><Eye />试用</button
+              ><button type="button" :disabled="p.Theme === t.ID" @click="applyTheme(t)">
+                {{ p.Theme === t.ID ? '使用中' : '应用主题' }}
+              </button>
+            </div>
           </form>
           <form v-else @submit.prevent="save">
             <h2>GitHub Pages</h2>
@@ -464,11 +640,33 @@ const themes = ['松间', '夜航'] as const
             <div class="target">
               <span>网站地址</span>{{ target || '填写仓库后生成' }}<span>发布分支</span>gh-pages / (root)
             </div>
-            <button class="primary"><Check />保存设置</button>
+            <h2>版本保留策略</h2>
+            <div class="row modes">
+              <button type="button" :class="{ active: p.LatestOnly }" @click="p.LatestOnly = true">
+                <Check v-if="p.LatestOnly" />仅保留最新版本
+              </button>
+              <button type="button" :class="{ active: !p.LatestOnly }" @click="p.LatestOnly = false">
+                <Check v-if="!p.LatestOnly" />保留完整历史
+              </button>
+            </div>
+            <p v-if="p.LatestOnly" class="warn">
+              下次推送将重写
+              gh-pages，分支只保留一个提交。旧版本无法从该分支回退，服务器空间释放可能延迟。
+            </p>
+            <p v-else>每次内容变化都会追加一个提交，可从 Git 查看历史版本。</p>
+            <button class="primary" style="margin-top: 16px"><Check />保存设置</button>
+            <details class="log">
+              <summary>本地发布记录 · 最近 100 次</summary>
+              <p v-if="!history.length">尚无记录</p>
+              <div class="review" v-for="(r, i) in history" :key="i">
+                {{ r.Time }} · {{ r.Repository }} · {{ r.Articles }} 篇 · {{ r.Files }} 个文件 ·
+                {{ r.LatestOnly ? '单版本' : '完整历史' }} · {{ r.Result }} {{ r.Commit.slice(0, 8) }}
+              </div>
+            </details>
             <h2>本次发布范围 · {{ selected.size }} 篇</h2>
             <div class="info">
-              <Info />只会上传静态网站和引用的附件。未勾选的旧页面将下线，历史提交会保留。首次推送后，请在仓库
-              Settings → Pages 中选择上面的发布分支和目录。
+              <Info />只会上传静态网站和引用的附件。未勾选的旧页面将下线。首次推送后，请在仓库 Settings →
+              Pages 中选择上面的发布分支和目录。
             </div>
             <div class="review" v-for="f in p.Selected" :key="f"><FileText />{{ f }}</div>
           </form>

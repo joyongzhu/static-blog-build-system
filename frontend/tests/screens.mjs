@@ -34,6 +34,8 @@ try {
     const workspace = {
       Project: {
         Title: '林间手记',
+        LatestOnly: true,
+        ResourceDirs: [],
         Theme: '松间',
         Source: 'D:\\Notes\\Forest Journal',
         Repository: 'lin/forest-journal',
@@ -42,11 +44,48 @@ try {
       Notes,
     }
     let ready = false
+    let themes = []
     let Text =
       '# 山野手记：沿着溪流去散步\n\n六月的清晨，我沿着溪流往山里走。雨刚停，树梢还在滴水，石头上长满了青苔。\n\n> 走得慢一点，才听得见水流的声音。\n\n## 林间的小径\n\n出发前只带了三样东西：\n\n- 一本空白的口袋笔记本\n- 一台装好胶卷的相机\n- 一壶温热的乌龙茶\n\n过了木桥，路分成两条。我选了靠近 **杉树林** 的那一条。山风吹过，光在树影里晃动。\n\n## 回程\n\n日落前，沿着原路慢慢走回去。'
     window.go = {
       main: {
         App: {
+          Themes: async () => themes,
+          History: async () => [],
+          Install: async (link) => {
+            let item = {
+              ID: 'paper',
+              Name: 'adityatelange/hugo-PaperMod',
+              URL: link,
+              Revision: '2ede2cdb',
+            }
+            themes = [item]
+            return item
+          },
+          Trial: async () => 'http://127.0.0.1:12345/',
+          Directory: async (remove) => (remove ? [] : ['D:/Pictures']),
+          Resources: async () => ({
+            Unique: 2,
+            Duplicates: 1,
+            Problems: 1,
+            Bytes: 1720192,
+            Items: [
+              { Article: Notes[0].Path, Reference: './images/river.jpg', Bytes: 1342016 },
+              { Article: Notes[1].Path, Reference: '![[forest.png]]', Bytes: 378176 },
+              {
+                Article: Notes[2].Path,
+                Reference: './images/forest.png',
+                Bytes: 378176,
+                Duplicate: true,
+              },
+              {
+                Article: Notes[4].Path,
+                Reference: './assets/editor.png',
+                Issue: '文件不存在，请检查引用路径',
+              },
+              { Article: Notes[5].Path, Reference: 'https://example.com/logo.png', Remote: true },
+            ],
+          }),
           Load: async () => (ready ? workspace : { Project: { Source: '' } }),
           Choose: async () => {
             ready = true
@@ -97,12 +136,33 @@ try {
   if (await page.getByRole('status').isVisible())
     await page.getByRole('status').getByRole('button').click()
   await shot('themes')
+  page.on('dialog', (dialog) => dialog.accept())
+  await page.getByLabel('主题链接').fill('https://github.com/adityatelange/hugo-PaperMod')
+  await click('下载主题')
+  await click('试用')
+  await page.getByText('已在浏览器打开试用站点，当前主题未改变').waitFor()
+  await click('应用主题')
+  await page.getByText('使用中', { exact: true }).waitFor()
+  await page.getByRole('status').getByRole('button').click()
+  await page.locator('.settings').evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await shot('install')
   await page.locator('.themes button').last().click()
   await click('保存设置')
   await page.locator('nav button').nth(2).click()
   if (await page.getByRole('status').isVisible())
     await page.getByRole('status').getByRole('button').click()
+  await page.locator('.settings').evaluate((el) => (el.scrollTop = 0))
   await shot('publish')
+  await click('保留完整历史')
+  await page.getByText('每次内容变化', { exact: false }).waitFor()
+  await click('仅保留最新版本')
+  await click('资源管理')
+  await page.getByText('文件不存在，请检查引用路径').waitFor()
+  await shot('resources')
+  await click('异常')
+  assert.equal(await page.locator('.asset').count(), 1)
+  await click('授权文件夹')
+  await click('移除')
   await page.locator('nav button').first().click()
   await page.setViewportSize({ width: 980, height: 680 })
   await page.getByText('夜航主题').waitFor()

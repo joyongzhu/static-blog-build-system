@@ -34,7 +34,7 @@ func put(t *testing.T, file, s string) {
 func setup(t *testing.T) (Project, Hugo) {
 	root := t.TempDir()
 	src := filepath.Join(root, "中文 目录")
-	p := Project{src, "书架", "松间", "alice/MyBlog", []string{"首页.md", "随笔/日记.md"}}
+	p := Project{Source: src, Title: "书架", Theme: "松间", Repository: "alice/MyBlog", Selected: []string{"首页.md", "随笔/日记.md"}}
 	for path, s := range map[string]string{"首页.md": home, "随笔/日记.md": "---\ntitle: 夜色\n---\n[返回](../首页.md)", "a b.png": "IMAGE", "草稿.md": "---\ndraft: true\n---\nSECRET", "私人.md": "---\nprivate: true\n---\nSECRET", ".hidden/a.md": "SECRET", "private.png": "SECRET"} {
 		put(t, filepath.Join(src, path), s)
 	}
@@ -102,7 +102,7 @@ func TestBuildPreview(t *testing.T) {
 	index := read("")
 	check(t, strings.Contains(index, "新的一天") && strings.Contains(index, "夜色") && strings.Contains(index, "/MyBlog/"+Post("首页.md")), index)
 	post := read(Post("首页.md"))
-	image := "media/" + ID("a b.png") + ".png"
+	image := "media/" + ID("IMAGE") + ".png"
 	check(t, strings.Contains(post, "/MyBlog/"+image) && read(image) == "IMAGE", post)
 	check(t, strings.Contains(post, "/MyBlog/"+Post("随笔/日记.md")) && !strings.Contains(post, "<script>"), post)
 	d, e := p.Read("首页.md")

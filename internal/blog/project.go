@@ -19,6 +19,9 @@ import (
 type Project struct {
 	Source, Title, Theme, Repository string
 	Selected                         []string
+	LatestOnly                       bool
+	ResourceDirs                     []string
+	Optimize                         bool
 }
 type Note struct {
 	Path, Title, Modified, Issue string
@@ -113,6 +116,14 @@ func (p Project) Validate(data string) error {
 	}
 	if overlap(real, data) || overlap(p.Source, data) {
 		return errors.New("笔记和应用数据目录不能相互包含")
+	}
+	for _, root := range p.ResourceDirs {
+		if !filepath.IsAbs(root) || overlap(root, data) || filepath.Dir(root) == root {
+			return errors.New("授权目录不能是磁盘根目录或包含应用数据")
+		}
+		if r, e := filepath.EvalSymlinks(root); e == nil && (!strings.EqualFold(r, root) || overlap(r, data)) {
+			return errors.New("资源目录有变化，请重新授权")
+		}
 	}
 	st, err := os.Stat(real)
 	if err != nil {

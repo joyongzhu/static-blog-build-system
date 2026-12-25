@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
+
 	"path"
-	"path/filepath"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -15,16 +13,17 @@ import (
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 	"go.yaml.in/yaml/v3"
 )
 
-var md = goldmark.New(goldmark.WithExtensions(extension.GFM), goldmark.WithParserOptions(parser.WithAutoHeadingID()))
+var md = goldmark.New(goldmark.WithExtensions(extension.GFM), goldmark.WithParserOptions(parser.WithAutoHeadingID(), parser.WithInlineParsers(util.Prioritized(imageParser{}, 50))))
 
 type article struct {
-	title string
-	draft bool
-	doc   ast.Node
-	body  []byte
+	title, root string
+	draft       bool
+	doc         ast.Node
+	body        []byte
 }
 
 func parse(name, raw string) (article, error) {
@@ -45,6 +44,8 @@ func parse(name, raw string) (article, error) {
 		}
 		for k, v := range fields {
 			switch strings.ToLower(k) {
+			case "typora-root-url":
+				a.root, _ = v.(string)
 			case "title":
 				if s, ok := v.(string); ok {
 					a.title = strings.TrimSpace(s)
@@ -59,6 +60,7 @@ func parse(name, raw string) (article, error) {
 	}
 	a.body = []byte(raw)
 	a.doc = md.Parser().Parse(text.NewReader(a.body))
+	convertImageBlocks(a.doc, a.body)
 	if first, ok := a.doc.FirstChild().(*ast.Heading); ok && first.Level == 1 {
 		s := strings.TrimSpace(string(first.Text(a.body)))
 		if a.title == "" {
@@ -75,55 +77,13 @@ func parse(name, raw string) (article, error) {
 }
 
 type renderer struct {
-	p             Project
-	prefix, media string
-	selected      map[string]bool
+	p                   Project
+	prefix, media, root string
+	selected            map[string]bool
 }
 
-func (r renderer) rewrite(name, dest string, image bool) (string, error) {
-	if strings.HasPrefix(dest, "#") {
-		return dest, nil
-	}
-	u, err := url.Parse(dest)
-	if err != nil {
-		return "", err
-	}
-	switch u.Scheme {
-	case "http", "https", "mailto":
-		return dest, nil
-	}
-	if u.Scheme != "" || u.Host != "" || u.Path == "" || strings.HasPrefix(u.Path, "/") {
-		return "", fmt.Errorf("请使用相对路径或 HTTPS 链接：%s", dest)
-	}
-	rel := path.Join(path.Dir(name), strings.ReplaceAll(u.Path, `\`, "/"))
-	file, err := r.p.Resolve(rel)
-	if err != nil {
-		return "", err
-	}
-	ext := strings.ToLower(path.Ext(rel))
-	switch ext {
-	case ".md":
-		if image || !r.selected[rel] {
-			return "", fmt.Errorf("链接指向未勾选的文章：%s", rel)
-		}
-		href := r.prefix + Post(rel)
-		if u.Fragment != "" {
-			href += "#" + u.EscapedFragment()
-		}
-		return href, nil
-	case ".png", ".jpeg", ".jpg", ".gif", ".webp", ".avif", ".pdf":
-		asset := ID(rel) + ext
-		content, e := os.ReadFile(file)
-		if e != nil {
-			return "", e
-		}
-		return r.prefix + "media/" + asset, os.WriteFile(filepath.Join(r.media, asset), content, 0600)
-	default:
-		return "", fmt.Errorf("不支持的附件：%s", rel)
-	}
-}
-func (r renderer) html(name string, a article) (string, error) {
-	err := ast.Walk(a.doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+func links(a article, visit func(*[]byte, bool) error) error {
+	return ast.Walk(a.doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
@@ -137,12 +97,18 @@ func (r renderer) html(name string, a article) (string, error) {
 			return ast.WalkContinue, nil
 		}
 		_, image := n.(*ast.Image)
-		url, e := r.rewrite(name, string(*dst), image)
+		return ast.WalkContinue, visit(dst, image)
+	})
+}
+func (r renderer) html(name string, a article) (string, error) {
+	r.root = a.root
+	err := links(a, func(dst *[]byte, image bool) error {
+		link, e := r.resolve(name, string(*dst), image, &Asset{})
 		if e != nil {
-			return ast.WalkStop, e
+			return fmt.Errorf("%s: %w", string(*dst), e)
 		}
-		*dst = []byte(url)
-		return ast.WalkContinue, nil
+		*dst = []byte(link)
+		return nil
 	})
 	if err != nil {
 		return "", err

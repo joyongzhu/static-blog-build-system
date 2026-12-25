@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,12 +33,12 @@ var ui embed.FS
 var tools embed.FS
 
 func hugoTool(data string) (string, error) {
-	const digest = "fac82aa1984465c7db1e48141b4fada5f90989d13a5ef89f22fb138357e45fb9"
-	path := filepath.Join(data, "tools", "0.147.9", "hugo.exe")
+	const digest = "cd9ed32f0438224fe2b0c7448219d110371e97e4f8f9601ae1a4a8216994e3d5"
+	path := filepath.Join(data, "tools", "0.173.1", "hugo.exe")
 	if b, err := os.ReadFile(path); err == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == digest {
 		return path, nil
 	}
-	raw, err := tools.ReadFile("bundle/hugo_extended_0.147.9_windows-amd64.zip")
+	raw, err := tools.ReadFile("bundle/hugo_extended_0.173.1_windows-amd64.zip")
 	if err != nil {
 		return exec.LookPath("hugo")
 	}
@@ -91,7 +92,7 @@ func (a *App) Choose() (blog.Workspace, error) {
 	}
 	p := a.project
 	if p.Source != path {
-		p = blog.Project{Source: path, Title: filepath.Base(path), Theme: "松间", Selected: []string{}}
+		p = blog.Project{Source: path, Title: filepath.Base(path), Theme: "松间", LatestOnly: true, Selected: []string{}}
 	}
 	w, err := p.Scan(a.data)
 	if err == nil {
@@ -106,12 +107,91 @@ func (a *App) Save(p blog.Project) error {
 	defer a.mu.Unlock()
 	return a.save(p)
 }
-func (a *App) save(p blog.Project) error {
+func (a *App) Themes() []blog.Theme   { return blog.Themes(a.data) }
+func (a *App) History() []blog.Record { return (blog.Pages{Data: a.data}).Records() }
+func (a *App) Install(link string) (blog.Theme, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return blog.Install(a.ctx, a.data, link)
+}
+func (a *App) Resources(p blog.Project) (blog.Report, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.validate(p); err != nil {
+		return blog.Report{}, err
+	}
+	return p.Resources()
+}
+func (a *App) Directory(remove string) ([]string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p := a.project
+	if remove == "" {
+		dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "允许引用此目录及其子目录内的图片与 PDF"})
+		if err != nil || dir == "" {
+			return p.ResourceDirs, err
+		}
+		dir, err = filepath.EvalSymlinks(dir)
+		if err != nil {
+			return nil, err
+		}
+		if filepath.Dir(dir) == dir {
+			return nil, errors.New("请只授权具体的图片目录")
+		}
+		if !slices.Contains(p.ResourceDirs, dir) {
+			p.ResourceDirs = append(slices.Clone(p.ResourceDirs), dir)
+		}
+	} else {
+		p.ResourceDirs = slices.DeleteFunc(slices.Clone(p.ResourceDirs), func(d string) bool { return d == remove })
+	}
+	if err := p.Validate(a.data); err != nil {
+		return nil, err
+	}
+	if err := p.Save(a.data); err != nil {
+		return nil, err
+	}
+	a.project = p
+	return p.ResourceDirs, nil
+}
+func (a *App) validate(p blog.Project) error {
+	if !slices.Equal(p.ResourceDirs, a.project.ResourceDirs) {
+		return errors.New("授权目录有变化，请重新扫描")
+	}
 	if p.Source != a.project.Source {
 		return errors.New("笔记目录已变更，请重新扫描")
 	}
-	if err := p.Validate(a.data); err != nil {
+	return p.Validate(a.data)
+}
+func (a *App) trial(p blog.Project) (blog.Site, error) {
+	if err := a.validate(p); err != nil {
+		return blog.Site{}, err
+	}
+	return a.generator.Build(a.ctx, p, &blog.Draft{})
+}
+func (a *App) Trial(p blog.Project) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	site, e := a.trial(p)
+	if e != nil {
+		return "", e
+	}
+	url, e := a.preview.Start(site, true)
+	if e != nil {
+		return "", e
+	}
+	runtime.BrowserOpenURL(a.ctx, url)
+	return url, nil
+}
+func (a *App) save(p blog.Project) error {
+	if err := a.validate(p); err != nil {
 		return err
+	}
+	if p.Theme != a.project.Theme && p.Theme != "松间" && p.Theme != "夜航" {
+		site, e := a.trial(p)
+		if e != nil {
+			return fmt.Errorf("主题试构建失败，保留原设置：%w", e)
+		}
+		os.RemoveAll(filepath.Dir(site.Dir))
 	}
 	if err := p.Save(a.data); err != nil {
 		return err
@@ -172,9 +252,21 @@ func (a *App) Run(p blog.Project, action, name, text string) (Result, error) {
 	if action == "draft" {
 		draft = &blog.Draft{Name: name, Text: text}
 	}
+	if action == "publish" {
+		report, e := p.Resources()
+		if e != nil {
+			return Result{}, e
+		}
+		if report.Problems > 0 {
+			return Result{}, fmt.Errorf("发现 %d 个异常引用，请在资源管理中检查", report.Problems)
+		}
+	}
 	site, err := a.generator.Build(a.ctx, p, draft)
 	if err != nil {
 		return Result{}, err
+	}
+	if draft == nil {
+		a.preview.Stop()
 	}
 	switch action {
 	case "preview", "draft":
@@ -189,7 +281,14 @@ func (a *App) Run(p blog.Project, action, name, text string) (Result, error) {
 		return Result{"已打开本地预览", href}, nil
 	case "publish":
 		url, _ := p.URL()
-		ok, e := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "确认发布到 GitHub Pages", Message: fmt.Sprintf("目标 %s · gh-pages\n%s\n\n将公开 %d 篇文章，共 %d 个文件，包含所引用的附件。未勾选的旧文章将下线，历史提交仍会保留。确认推送？", p.Repository, url, len(p.Selected), site.Files), Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No"})
+		warning := "保留完整提交历史。"
+		if p.LatestOnly {
+			warning = "仅保留最新版本：将重写 gh-pages 历史，旧提交将不能从该分支回退。"
+		}
+		if previous := a.previousCount(p); previous > len(p.Selected) {
+			warning += fmt.Sprintf("\n注意：比最近一次发布减少 %d 篇文章。", previous-len(p.Selected))
+		}
+		ok, e := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "确认发布到 GitHub Pages", Message: warning + "\n" + fmt.Sprintf("目标 %s · gh-pages\n%s\n\n将公开 %d 篇文章，共 %d 个文件，包含所引用的附件。未勾选的旧文章将下线，确认推送？", p.Repository, url, len(p.Selected), site.Files), Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No"})
 		if e != nil {
 			return Result{}, e
 		}
@@ -200,12 +299,23 @@ func (a *App) Run(p blog.Project, action, name, text string) (Result, error) {
 		if e != nil {
 			return Result{}, e
 		}
+		if logs := a.History(); len(logs) > 0 && logs[0].Result == "无变化" {
+			return Result{"内容无变化，已跳过上传", ""}, nil
+		}
 		return Result{"已同步 gh-pages · " + hash[:8] + "，请在 GitHub Pages 确认部署状态", ""}, nil
 	default:
 		return Result{fmt.Sprintf("构建成功 · %d 篇文章，%d 个文件", len(p.Selected), site.Files), ""}, nil
 	}
 }
 
+func (a *App) previousCount(p blog.Project) int {
+	for _, r := range a.History() {
+		if strings.EqualFold(r.Repository, p.Repository) && r.Result != "失败" {
+			return r.Articles
+		}
+	}
+	return 0
+}
 func main() {
 	data := filepath.Join(os.Getenv("LOCALAPPDATA"), "SBBS")
 	exe, err := hugoTool(data)

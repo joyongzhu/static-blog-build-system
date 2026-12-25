@@ -3,6 +3,7 @@ package blog
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,12 +11,37 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type Publisher interface {
 	Publish(context.Context, Project, Site) (string, error)
 }
 type Pages struct{ Data string }
+type Record struct {
+	Time, Repository, Result, Commit string
+	LatestOnly                       bool
+	Articles, Files                  int
+}
+
+func (g Pages) Records() []Record {
+	var records []Record
+	if b, e := os.ReadFile(filepath.Join(g.Data, "history.json")); e == nil {
+		_ = json.Unmarshal(b, &records)
+	}
+	return records
+}
+func (g Pages) record(r Record) error {
+	list := append([]Record{r}, g.Records()...)
+	if len(list) > 100 {
+		list = list[:100]
+	}
+	data, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return Atomic(filepath.Join(g.Data, "history.json"), data)
+}
 
 func snapshot(root string) (map[string]string, error) {
 	files := map[string]string{}
@@ -55,9 +81,25 @@ func (g Pages) Publish(ctx context.Context, p Project, s Site) (string, error) {
 	if e != nil || p.Repository == "" || !strings.HasSuffix(url, s.Prefix) {
 		return "", errors.New("请检查 GitHub 目标仓库并重新构建")
 	}
-	return g.push(ctx, "https://github.com/"+p.Repository+".git", s)
+	remote := "https://github.com/" + p.Repository + ".git"
+	previous, _ := os.ReadFile(filepath.Join(g.Data, "receipts", ID(strings.ToLower(remote))))
+	hash, err := g.pushMode(ctx, remote, s, p.LatestOnly)
+	result := "已推送"
+	if err != nil {
+		result = "失败"
+	} else if hash == string(previous) {
+		result = "无变化"
+	}
+	logErr := g.record(Record{time.Now().Format("2006-01-02 15:04"), p.Repository, result, hash, p.LatestOnly, len(p.Selected), s.Files})
+	if err == nil && logErr != nil {
+		return hash, fmt.Errorf("已同步，但写入日志失败：%w", logErr)
+	}
+	return hash, err
 }
 func (g Pages) push(ctx context.Context, remote string, s Site) (string, error) {
+	return g.pushMode(ctx, remote, s, false)
+}
+func (g Pages) pushMode(ctx context.Context, remote string, s Site, latest bool) (string, error) {
 	const branch = "refs/heads/gh-pages"
 	receipt := filepath.Join(g.Data, "receipts", ID(strings.ToLower(remote)))
 	previous, err := os.ReadFile(receipt)
@@ -89,8 +131,10 @@ func (g Pages) push(ctx context.Context, remote string, s Site) (string, error) 
 		if e != nil || current != head {
 			return "", errors.New("远程分支有变化，请重新检查")
 		}
-		if _, err = git("update-ref", branch, head); err != nil {
-			return "", err
+		if !latest {
+			if _, err = git("update-ref", branch, head); err != nil {
+				return "", err
+			}
 		}
 	}
 	// Only copy the exact files that were built and confirmed, never additional files.
@@ -121,12 +165,20 @@ func (g Pages) push(ctx context.Context, remote string, s Site) (string, error) 
 		if e != nil {
 			return "", e
 		}
-		b, e := git("rev-parse", "HEAD^{tree}")
+		b, e := git("rev-parse", "FETCH_HEAD^{tree}")
 		if e != nil {
 			return "", e
 		}
 		if a == b {
-			return head, nil
+			// A shallow fetch hides parent links from rev-list, so inspect the raw commit.
+			commit, e := git("cat-file", "commit", "FETCH_HEAD")
+			if e != nil {
+				return "", e
+			}
+			header, _, _ := strings.Cut(commit, "\n\n")
+			if !latest || !strings.Contains(header, "\nparent ") {
+				return head, nil
+			}
 		}
 	}
 	if _, err = git("-c", "user.name=SBBS", "-c", "user.email=sbbs@users.noreply.github.com", "commit", "-q", "-m", "Publish static site"); err != nil {
@@ -136,7 +188,12 @@ func (g Pages) push(ctx context.Context, remote string, s Site) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if _, err = git("push", remote, "HEAD:"+branch); err != nil {
+	args := []string{"push"}
+	if latest {
+		// HEAD is an orphan. Require an exact remote match, including first publication.
+		args = append(args, "--force-with-lease="+branch+":"+head)
+	}
+	if _, err = git(append(args, remote, "HEAD:"+branch)...); err != nil {
 		return "", err
 	}
 	if err = Atomic(receipt, []byte(hash)); err != nil {
