@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>SBBS</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BundleAssets)' != ''">
+    <Content Include="$(BundleAssets)/hugo.exe" CopyToPublishDirectory="Always" Link="hugo.exe" />
+    <Content Include="$(BundleAssets)/notices/**/*" CopyToPublishDirectory="Always"
+             Link="notices/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

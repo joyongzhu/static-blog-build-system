@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"{{ if .Site.Params.night }} class="night"{{ end }}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https: http:; style-src 'unsafe-inline'">
+<title>{{ if not .IsHome }}{{ .Title }} · {{ end }}{{ .Site.Title }}</title>
+<style>
+:root{--paper:#f7f6f0;--ink:#193c33;--line:#cdd6ca;--muted:#577465;--accent:#b24528;--panel:#e9eee4}
+.night{color-scheme:dark;--paper:#111c31;--ink:#f0ecdc;--line:#3a485c;--muted:#a6bed9;--accent:#eebb7a;--panel:#1b2c46}
+*{box-sizing:border-box}body{background:var(--paper);color:var(--ink);max-width:830px;padding:0 6vw;margin:auto;font:17px/1.95 system-ui,sans-serif;overflow-wrap:anywhere}
+@media(min-width:940px){body{padding:0 30px}}
+header,footer,.entry{display:flex;align-items:center;gap:1em;justify-content:space-between;border-bottom:1px solid var(--line);padding:1.35em 0}
+footer{border:0;border-top:1px solid var(--line);margin-top:5em;color:var(--muted);font-size:14px}
+a{color:var(--accent);text-underline-offset:4px}header a,.entry{text-decoration:none;color:inherit}a:hover{color:var(--accent)}
+small{font:13px monospace;color:var(--muted);letter-spacing:.12em}strong,header{font-weight:650}
+h1,h2,h3,.entry b{font-family:Georgia,"Noto Serif SC","Songti SC",serif;line-height:1.45}
+h1{font-size:clamp(32px,5vw,54px);margin:12px 0 36px}h2{margin-top:2em}
+main{margin:68px 0}.entry b{font-size:23px;flex:1}.entry:hover{border-color:currentColor}
+.night .entries{display:grid;gap:16px}.night .entry{border:1px solid var(--line);border-radius:16px;background:var(--panel);padding:24px}
+img{max-width:100%;border-radius:8px}pre,code,th{background:var(--panel);border-radius:6px;padding:.2em .35em}
+pre{padding:18px;overflow:auto;line-height:1.6}blockquote{margin:1em 0;border-left:3px solid var(--accent);padding-left:1em;color:var(--muted)}
+table{display:block;overflow:auto;border-collapse:collapse}th,td{border:1px solid var(--line);padding:.5em 1em}
+</style>
+</head>
+<body>
+<header><a href="{{ .Site.Home.RelPermalink }}">{{ if .Site.Params.night }}☾{{ else }}▲{{ end }}　{{ .Site.Title }}</a><a href="{{ .Site.Home.RelPermalink }}">全部文章</a></header>
+<main>{{ block "main" . }}{{ end }}</main>
+<footer>© {{ .Site.Title }}<a href="#">返回顶部 ↑</a></footer>
+</body></html>

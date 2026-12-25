@@ -1,0 +1,9 @@
+{{ define "main" }}
+<small>INDEX　 /　{{ len .Site.RegularPages }} 篇文章</small>
+<h1>{{ .Site.Title }}</h1>
+<div class="entries">
+{{ range $i, $p := .Site.RegularPages.ByTitle }}
+<a class="entry" href="{{ .RelPermalink }}"><small>{{ printf "%02d" (add $i 1) }}</small><b>{{ .Title }}</b>↗</a>
+{{ end }}
+</div>
+{{ end }}
