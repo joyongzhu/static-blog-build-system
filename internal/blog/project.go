@@ -121,8 +121,18 @@ func (p Project) Validate(data string) error {
 		if !filepath.IsAbs(root) || overlap(root, data) || filepath.Dir(root) == root {
 			return errors.New("授权目录不能是磁盘根目录或包含应用数据")
 		}
-		if r, e := filepath.EvalSymlinks(root); e == nil && (!strings.EqualFold(r, root) || overlap(r, data)) {
-			return errors.New("资源目录有变化，请重新授权")
+		// Windows expands 8.3 names during EvalSymlinks. Check actual junctions
+		// and symlinks instead of comparing the spelling of the paths.
+		if r, e := filepath.EvalSymlinks(root); e == nil {
+			if overlap(r, data) {
+				return errors.New("资源目录不能包含应用数据")
+			}
+			for cursor := filepath.Clean(root); cursor != filepath.Dir(cursor); cursor = filepath.Dir(cursor) {
+				info, err := os.Lstat(cursor)
+				if err != nil || !info.IsDir() || reparse(info) {
+					return errors.New("资源目录有变化，请重新授权")
+				}
+			}
 		}
 	}
 	st, err := os.Stat(real)

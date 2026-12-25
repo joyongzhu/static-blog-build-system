@@ -168,3 +168,15 @@ func TestWindowsSyntax(t *testing.T) {
 	}))
 	check(t, got == `D:\Photo Album\picture.png`, "Windows image not recognized")
 }
+
+func TestExternalSymlink(t *testing.T) {
+	p, h := setup(t)
+	target := filepath.Join(filepath.Dir(p.Source), "photos")
+	put(t, filepath.Join(target, "folder", "photo.png"), "image")
+	alias := filepath.Join(filepath.Dir(target), "alias")
+	if e := os.Symlink(target, alias); e != nil {
+		t.Skip("system cannot create symlinks")
+	}
+	p.ResourceDirs = []string{filepath.Join(alias, "folder")}
+	check(t, p.Validate(h.Data) != nil, "linked parent was accepted")
+}
