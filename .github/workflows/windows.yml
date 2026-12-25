@@ -1,0 +1,87 @@
+name: Windows build and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check version
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag and application version differ"
+          }
+          "APP=SBBS-$version-win-x64" >> $env:GITHUB_ENV
+      - run: python package.py
+      - name: Check bundled Hugo, preview and Git
+        shell: pwsh
+        run: |
+          Expand-Archive "artifacts/$env:APP.zip" artifacts/test
+          $hugo = (Resolve-Path artifacts/test/SBBS/hugo.exe).Path
+          dotnet run --project Checks -c Release -- "$hugo"
+      - name: Launch both packages and verify extracted Hugo
+        shell: pwsh
+        run: |
+          $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = Join-Path $env:RUNNER_TEMP "bundle"
+          foreach ($file in @("artifacts/test/SBBS/SBBS.exe", "artifacts/$env:APP.exe")) {
+            $app = Start-Process (Resolve-Path $file).Path -PassThru
+            try {
+              if (!$app.WaitForInputIdle(60000)) { throw "WPF did not start" }
+              Start-Sleep 3
+              $app.Refresh()
+              if ($app.HasExited -or $app.MainWindowTitle -notlike 'SBBS*') { throw "Missing main window" }
+            } finally {
+              if (!$app.HasExited) { $app.Kill() }
+            }
+          }
+          $hugo = Get-ChildItem $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR -Recurse -Filter hugo.exe | Select-Object -First 1
+          if (!$hugo -or (Get-FileHash $hugo.FullName).Hash -ne (Get-FileHash artifacts/test/SBBS/hugo.exe).Hash) {
+            throw "Standalone Hugo is missing or incorrect"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SBBS-win-x64
+          if-no-files-found: error
+          path: |
+            artifacts/*.zip
+            artifacts/*.exe
+            artifacts/SHA256SUMS.txt
+
+  release:
+    needs: check
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SBBS-win-x64
+      - name: Publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "SBBS $GITHUB_REF_NAME · Windows x64" \
+            --notes "推荐下载 ZIP，完整解压后运行 SBBS.exe。单文件 EXE 内置 Hugo 和 .NET，首次启动需解包。试用版未签名。发布博客另需 Git for Windows。" \
+            ./*.zip ./*.exe SHA256SUMS.txt
