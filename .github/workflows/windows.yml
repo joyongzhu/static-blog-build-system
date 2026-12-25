@@ -13,6 +13,8 @@ jobs:
   check:
     runs-on: windows-latest
     timeout-minutes: 20
+    outputs:
+      failure: ${{ steps.tests.outputs.failure }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,12 +69,24 @@ jobs:
             }
           }
       - name: Test extracted Hugo, local preview and Git
+        id: tests
         shell: pwsh
         run: |
           $env:Path = "$env:LOCALAPPDATA\SBBS\tools\0.173.1;$env:Path"
           hugo version
           $env:SBBS_THEME_TEST = "https://github.com/adityatelange/hugo-PaperMod/tree/2ede2cdb9cdbfffdf2419a40d238bc80dd87c227"
-          go test -v ./...
+          go test -v ./... 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/tests.log"
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $lines = Get-Content "$env:RUNNER_TEMP/tests.log"
+            $names = ($lines | Select-String '--- FAIL:' | ForEach-Object { $_.Line.Trim() }) -join ', '
+            $detail = ($lines | Select-String '_test.go:[0-9]+:|panic:|fatal:|error:' | Select-Object -First 1).Line
+            $summary = ("$names $detail" -replace '(https?://\S+|[A-Z]:\\S+)', '[path]').Trim()
+            $summary = $summary.Substring(0,[math]::Min(220,$summary.Length))
+            "failure=$summary" >> $env:GITHUB_OUTPUT
+            "Failed integration tests: $summary" >> $env:GITHUB_STEP_SUMMARY
+          }
+          exit $code
       - uses: actions/upload-artifact@v4
         with:
           name: SBBS-win-x64
@@ -81,6 +95,14 @@ jobs:
             artifacts/*.zip
             artifacts/*.exe
             artifacts/SHA256SUMS.txt
+
+  diagnostics:
+    needs: check
+    if: failure() && needs.check.outputs.failure != ''
+    name: ${{ needs.check.outputs.failure }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "See the Windows job summary for the failing assertion."
 
   release:
     needs: check
