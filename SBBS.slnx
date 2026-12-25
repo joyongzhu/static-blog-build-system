@@ -1,5 +1,0 @@
-<Solution>
-  <Project Path="Checks/Checks.csproj" />
-  <Project Path="Core/Core.csproj" />
-  <Project Path="Desktop/Desktop.csproj" />
-</Solution>

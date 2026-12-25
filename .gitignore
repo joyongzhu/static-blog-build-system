@@ -1,5 +1,8 @@
+artifacts/
+frontend/node_modules/
+frontend/dist/
+bundle/*.zip
+*.exe
+*.test
 bin/
 obj/
-.vs/
-*.user
-artifacts/
